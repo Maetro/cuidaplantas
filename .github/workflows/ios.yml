@@ -1,0 +1,49 @@
+name: iOS
+
+on:
+  push:
+    paths: ["ios/**", ".github/workflows/ios.yml"]
+  pull_request:
+    paths: ["ios/**", ".github/workflows/ios.yml"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    defaults:
+      run:
+        working-directory: ios
+    steps:
+      - name: Descargar el código (el repositorio usa SHA-256, que actions/checkout no soporta)
+        working-directory: ${{ github.workspace }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          git init --object-format=sha256 .
+          git remote add origin https://github.com/${{ github.repository }}
+          AUTH="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\n')"
+          git -c "http.extraheader=$AUTH" fetch --depth=1 origin "${{ github.sha }}"
+          git checkout --detach FETCH_HEAD
+      - name: Instalar XcodeGen
+        run: brew install xcodegen
+      - name: Generar proyecto
+        run: xcodegen generate
+      - name: Tests (simulador)
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c "
+          import json,sys
+          d=json.load(sys.stdin)['devices']
+          print(next(x['udid'] for k,v in d.items() if 'iOS' in k for x in v if 'iPhone' in x['name']))")
+          xcodebuild test -project CuidaPlantas.xcodeproj -scheme CuidaPlantas \
+            -destination "id=$UDID" CODE_SIGNING_ALLOWED=NO
+      - name: Compilar IPA sin firmar
+        run: |
+          xcodebuild build -project CuidaPlantas.xcodeproj -scheme CuidaPlantas \
+            -configuration Release -sdk iphoneos -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
+          mkdir -p Payload && cp -R build/Build/Products/Release-iphoneos/CuidaPlantas.app Payload/
+          zip -qr CuidaPlantas-sin-firmar.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CuidaPlantas-ios-sin-firmar
+          path: ios/CuidaPlantas-sin-firmar.ipa

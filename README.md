@@ -1,6 +1,6 @@
 # CuidaPlantas
 
-App de Android para cuidar las plantas de casa. Haces una foto, preguntas a Claude y la app lleva el historial de cada planta y avisa cuándo regar.
+App de Android y de iOS para cuidar las plantas de casa. Haces una foto, preguntas a Claude y la app lleva el historial de cada planta y avisa cuándo regar.
 
 ## Qué hace
 
@@ -23,3 +23,11 @@ App de Android para cuidar las plantas de casa. Haces una foto, preguntas a Clau
 ```
 
 Kotlin, Jetpack Compose, Room, WorkManager y la API de mensajes de Claude (modelo configurable en `ClaudeClient.DEFAULT_MODEL`).
+
+## iOS (iPhone)
+
+Código en `ios/` (SwiftUI, iOS 17+, sin dependencias). Mismas funciones que Android y la misma copia de seguridad (`docs/formato-copia.md`), así que se puede pasar los datos de una a otra.
+
+- El proyecto de Xcode se genera con [XcodeGen](https://github.com/yonaskolb/XcodeGen): `cd ios && xcodegen generate && open CuidaPlantas.xcodeproj` (necesita un Mac con Xcode 15 o superior).
+- La acción **iOS** de GitHub ejecuta los tests en un simulador y deja un `.ipa` **sin firmar** como artefacto.
+- Instalarla en un iPhone requiere firmarla con un Apple ID (gratis, caduca a los 7 días) o con una cuenta de desarrollador (99 $/año, para TestFlight). Detalles en `docs/ios-instalar.md`.
