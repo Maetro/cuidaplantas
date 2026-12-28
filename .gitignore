@@ -7,3 +7,8 @@ captures/
 .externalNativeBuild/
 .cxx/
 *.apk
+
+# iOS
+ios/*.xcodeproj
+ios/build/
+xcuserdata/
