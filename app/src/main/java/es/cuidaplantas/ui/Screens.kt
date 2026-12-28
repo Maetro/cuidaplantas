@@ -475,6 +475,10 @@ fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
     var key by remember { mutableStateOf(vm.settings.apiKey) }
     var reminders by remember { mutableStateOf(vm.settings.remindersOn) }
     var show by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf<String?>(null) }
+    var confirmImport by remember { mutableStateOf<Uri?>(null) }
+    val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri -> uri?.let { vm.exportBackup(it) { m -> status = m } } }
+    val import = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> confirmImport = uri }
     Column(Modifier.fillMaxSize().background(Background).statusBarsPadding().navigationBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(20.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver") }
@@ -499,5 +503,23 @@ fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
                 Switch(reminders, { reminders = it; vm.settings.remindersOn = it })
             }
         }
+        SectionLabel("Copia de seguridad")
+        Card {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Guarda tus plantas, fotos e historial en un archivo para no perderlos si cambias de móvil. La clave de Claude no se incluye.", color = Secondary, style = MaterialTheme.typography.bodyMedium)
+                BigButton("Guardar copia", { export.launch("cuidaplantas-${LocalDate.now()}.zip") })
+                BigButton("Recuperar copia", { import.launch(arrayOf("application/zip", "application/octet-stream")) }, primary = false)
+                status?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+            }
+        }
+    }
+    confirmImport?.let { uri ->
+        AlertDialog(
+            onDismissRequest = { confirmImport = null },
+            title = { Text("¿Recuperar esta copia?") },
+            text = { Text("Se sustituirán las plantas y el historial que hay ahora en este móvil.") },
+            confirmButton = { TextButton(onClick = { confirmImport = null; vm.importBackup(uri) { m -> status = m } }) { Text("Recuperar") } },
+            dismissButton = { TextButton(onClick = { confirmImport = null }) { Text("Cancelar") } },
+        )
     }
 }

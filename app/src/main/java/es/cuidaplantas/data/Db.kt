@@ -63,6 +63,17 @@ interface PlantDao {
     @Update suspend fun update(plant: Plant)
     @Delete suspend fun delete(plant: Plant)
     @Insert suspend fun insert(entry: Entry): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun insertAll(plants: List<Plant>)
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun insertAllEntries(entries: List<Entry>)
+    @Query("DELETE FROM plants") suspend fun deleteAllPlants()
+
+    @Transaction
+    suspend fun replaceAll(plants: List<Plant>, entries: List<Entry>) {
+        deleteAllPlants() // borra también el historial (ON DELETE CASCADE)
+        insertAll(plants)
+        insertAllEntries(entries)
+    }
 }
 
 @Database(entities = [Plant::class, Entry::class], version = 1, exportSchema = false)

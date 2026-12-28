@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <!-- La clave de la API nunca sale del móvil. -->
+    <exclude domain="sharedpref" path="secrets.xml" />
+    <!-- Carpeta temporal de importación. -->
+    <exclude domain="file" path="photos-import" />
+</full-backup-content>

@@ -52,6 +52,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun deletePlant(p: Plant) = viewModelScope.launch { dao.delete(p) }
     fun water(plantId: Long) = viewModelScope.launch { dao.insert(Entry(plantId = plantId, type = EntryType.RIEGO)) }
 
+    // ---- Copia de seguridad ----
+    fun exportBackup(uri: Uri, onResult: (String) -> Unit) = viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+        val msg = try { "Copia guardada (${Backup.export(getApplication(), dao, uri)} plantas)." } catch (e: Exception) { "No se pudo guardar la copia." }
+        onResult(msg)
+    }
+
+    fun importBackup(uri: Uri, onResult: (String) -> Unit) = viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+        val msg = try { "Copia recuperada (${Backup.import(getApplication(), dao, uri)} plantas)." } catch (e: Exception) { "No se pudo leer esa copia." }
+        onResult(msg)
+    }
+
     // ---- Consulta: foto + pregunta a Claude ----
     private val _photo = MutableStateFlow<String?>(null)
     val photo: StateFlow<String?> = _photo
