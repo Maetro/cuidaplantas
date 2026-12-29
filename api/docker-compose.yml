@@ -1,0 +1,12 @@
+# Se arranca desde /opt/cuidaplantas/repo/api con: docker compose up -d --build
+# Los secretos están en /opt/cuidaplantas/.env (fuera del repositorio).
+services:
+  api:
+    build: .
+    container_name: cuidaplantas-api
+    restart: unless-stopped
+    env_file: /opt/cuidaplantas/.env
+    ports: ["127.0.0.1:4330:4330"]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    volumes: ["/opt/cuidaplantas/fotos:/data/fotos"]
+    user: "1000:1000"
