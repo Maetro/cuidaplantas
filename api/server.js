@@ -7,7 +7,7 @@ import * as claude from './claude.js';
 
 const TYPES = new Set(['photo', 'question', 'care', 'note']);
 const PHOTO_RE = /^[a-f0-9]{32}\.jpg$/;
-const MAX_JSON = 8 * 1024 * 1024, MAX_IMPORT = 200 * 1024 * 1024, MAX_PHOTO = 4 * 1024 * 1024;
+const MAX_JSON = 8 * 1024 * 1024, MAX_IMPORT = 90 * 1024 * 1024, MAX_PHOTO = 4 * 1024 * 1024;
 
 class HttpError extends Error { constructor(status, message) { super(message); this.status = status; } }
 const bad = (m) => new HttpError(400, m);
