@@ -7,7 +7,7 @@ Responde siempre en español, con frases cortas y palabras sencillas, sin tecnic
 ${identify ? 'Si te muestro plantas registradas, compara la foto nueva con ellas y di cuál es. Si no se parece a ninguna, plant_id debe ser null.' : 'La foto es de la planta registrada que se indica; plant_id es ese id.'}
 Si algo es grave (plaga, podredumbre), dilo con claridad pero con calma.
 Contesta SOLO con un objeto JSON, sin texto antes ni después, con estos campos:
-{"plant_id": número o null, "is_plant": true/false, "species": "nombre común y científico si lo sabes", "suggested_name": "nombre corto y cariñoso, por ejemplo Monstera", "watering_interval_days": número de días entre riegos en primavera u otoño, "answer": "respuesta a la pregunta y estado de la planta, máximo 5 frases"}`;
+{"plant_id": número o null, "is_plant": true/false, "species": "nombre común y científico si lo sabes", "suggested_name": "nombre corto y cariñoso, por ejemplo Monstera", "watering_interval_days": número de días entre riegos en primavera u otoño, "water_ml": mililitros de agua por riego según la especie y el tamaño de la planta y de la maceta (número entero, por ejemplo 250), "answer": "respuesta a la pregunta y estado de la planta, máximo 5 frases"}`;
 
 const text = (t) => ({ type: 'text', text: t });
 const image = (b64) => ({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: b64 } });
@@ -41,16 +41,17 @@ export async function analyze({ key, photoB64, question, candidates, identify, f
 
 export function parse(t) {
   const a = t.indexOf('{'), b = t.lastIndexOf('}');
-  const fallback = { plantId: null, isPlant: true, species: '', suggestedName: '', intervalDays: null, answer: t.trim() };
+  const fallback = { plantId: null, isPlant: true, species: '', suggestedName: '', intervalDays: null, waterMl: null, answer: t.trim() };
   if (a < 0 || b <= a) return fallback;
   try {
     const o = JSON.parse(t.slice(a, b + 1));
-    const iv = Number(o.watering_interval_days);
+    const iv = Number(o.watering_interval_days), ml = Number(o.water_ml);
     return {
       plantId: Number.isInteger(o.plant_id) ? o.plant_id : null,
       isPlant: o.is_plant !== false,
       species: o.species || '', suggestedName: o.suggested_name || '',
       intervalDays: iv >= 1 && iv <= 60 ? Math.round(iv) : null,
+      waterMl: ml >= 20 && ml <= 3000 ? Math.round(ml / 10) * 10 : null,
       answer: (o.answer || '').trim(),
     };
   } catch { return fallback; }

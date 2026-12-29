@@ -18,7 +18,8 @@ export async function exportZip(houseId) {
     }
     entries.push({ id: e.id, plantId: e.plantId, type: TYPES[e.type] || 'NOTA', date: e.date, photo, question: e.question ?? null, answer: e.answer ?? null });
   }
-  const data = { version: 1, exportedAt: Date.now(), plants: plants.map(({ id, name, species, intervalDays, createdAt }) => ({ id, name, species: species || '', intervalDays, createdAt })), entries };
+  const data = { version: 1, exportedAt: Date.now(), // waterMl (agua por riego en ml) es opcional: las apps nativas lo ignoran.
+    plants: plants.map(({ id, name, species, intervalDays, waterMl, createdAt }) => ({ id, name, species: species || '', intervalDays, ...(waterMl ? { waterMl } : {}), createdAt })), entries };
   files.unshift({ name: 'data.json', data: new TextEncoder().encode(JSON.stringify(data, null, 1)) });
   return makeZip(files);
 }
