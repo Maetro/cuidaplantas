@@ -53,3 +53,7 @@ img,video{max-width:100%;height:auto}
 input,textarea,select,button{max-width:100%}
 main{overflow-x:clip}
 .actions .btn{font-size:15px;padding:12px 2px;overflow-wrap:normal}
+
+/* iOS hace zoom al enfocar un campo con letra menor de 16 px y deja la página ampliada: todos los campos a 18 px. */
+input,textarea,select{font-size:18px !important;font-family:inherit}
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
