@@ -37,4 +37,17 @@ export async function migrate(pool) {
     KEY idx_plant_date (plant_id, date),
     CONSTRAINT fk_entry_plant FOREIGN KEY (plant_id) REFERENCES plants(id) ON DELETE CASCADE
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
+
+  await pool.query(`CREATE TABLE IF NOT EXISTS usage_daily (
+    day DATE PRIMARY KEY,
+    analyze_calls INT NOT NULL DEFAULT 0
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
+}
+
+/** Crea las casas que falten (por nombre). No toca las que ya existen. */
+export async function seedHouses(pool, names) {
+  for (const name of names) {
+    const [[h]] = await pool.query('SELECT id FROM houses WHERE name=?', [name]);
+    if (!h) await pool.query('INSERT INTO houses (name,created_at) VALUES (?,?)', [name, Date.now()]);
+  }
 }

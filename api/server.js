@@ -2,13 +2,14 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { connect, migrate } from './db.js';
+import { connect, migrate, seedHouses } from './db.js';
 import * as claude from './claude.js';
 
 const TYPES = new Set(['photo', 'question', 'care', 'note']);
 const PHOTO_RE = /^[a-f0-9]{32}\.jpg$/;
 const MAX_JSON = 8 * 1024 * 1024, MAX_IMPORT = 90 * 1024 * 1024, MAX_PHOTO = 4 * 1024 * 1024;
 
+const safeDecode = (s) => { try { return decodeURIComponent(s || ''); } catch { return ''; } };
 class HttpError extends Error { constructor(status, message) { super(message); this.status = status; } }
 const bad = (m) => new HttpError(400, m);
 
@@ -30,8 +31,11 @@ function dataUrlToJpeg(url) {
 }
 
 export function createApp({ pool, photosDir, env = process.env, analyze = claude.analyze }) {
+  // REQUIRE_CODE=false deja la API abierta (uso familiar); sin tocar la app, que pide el código sola si el servidor lo exige.
+  const requireCode = String(env.REQUIRE_CODE ?? 'true').toLowerCase() !== 'false';
   const houseCode = Buffer.from(String(env.HOUSE_CODE || ''));
-  if (houseCode.length < 6) throw new Error('HOUSE_CODE debe tener al menos 6 caracteres.');
+  if (requireCode && houseCode.length < 6) throw new Error('HOUSE_CODE debe tener al menos 6 caracteres.');
+  const dailyLimit = +(env.DAILY_ANALYZE_LIMIT || 150);
   const origins = new Set((env.ALLOWED_ORIGIN || 'https://maetro.github.io').split(',').map((s) => s.trim()));
   const fails = new Map(); // ip → [timestamps]
 
@@ -44,6 +48,7 @@ export function createApp({ pool, photosDir, env = process.env, analyze = claude
   const readB64 = async (name) => { try { return (await fs.readFile(path.join(photosDir, name))).toString('base64'); } catch { return null; } };
 
   function auth(req) {
+    if (!requireCode) return str(safeDecode(req.headers['x-person']), 40) || null;
     const ip = req.headers['x-real-ip'] || req.socket.remoteAddress;
     const recent = (fails.get(ip) || []).filter((t) => Date.now() - t < 600000);
     if (recent.length >= 10) throw new HttpError(429, 'Demasiados intentos. Espera unos minutos.');
@@ -51,7 +56,7 @@ export function createApp({ pool, photosDir, env = process.env, analyze = claude
     const ok = given.length === houseCode.length && crypto.timingSafeEqual(given, houseCode);
     if (!ok) { recent.push(Date.now()); fails.set(ip, recent); throw new HttpError(401, 'Código de casa incorrecto.'); }
     fails.delete(ip);
-    return str(decodeURIComponent(req.headers['x-person'] || ''), 40) || null;
+    return str(safeDecode(req.headers['x-person']), 40) || null;
   }
 
   async function body(req, limit = MAX_JSON) {
@@ -151,6 +156,10 @@ export function createApp({ pool, photosDir, env = process.env, analyze = claude
       const key = env.ANTHROPIC_API_KEY;
       if (!key) throw new HttpError(503, 'El servidor no tiene clave de Claude.');
       const b = await body(req);
+      // Tope diario global de consultas a Claude: acota el gasto si alguien abusa de la API.
+      await pool.query('INSERT INTO usage_daily (day, analyze_calls) VALUES (CURDATE(), 1) ON DUPLICATE KEY UPDATE analyze_calls = analyze_calls + 1');
+      const [[u]] = await pool.query('SELECT analyze_calls FROM usage_daily WHERE day = CURDATE()');
+      if (u.analyze_calls > dailyLimit) throw new HttpError(429, 'Hoy se ha llegado al límite de consultas a Claude. Mañana volverá a funcionar.');
       const photoB64 = b.image ? dataUrlToJpeg(b.image).toString('base64') : null;
       if (!b.plantId && !+b.houseId) throw bad('Falta la casa.');
       const plants = b.plantId ? await plantRows('WHERE p.id=?', [+b.plantId]) : await plantRows('WHERE p.house_id=?', [+b.houseId]);
@@ -164,14 +173,18 @@ export function createApp({ pool, photosDir, env = process.env, analyze = claude
       return { houses: houses.map((h) => ({ id: h.id, name: h.name, createdAt: h.created_at })), plants: plants.map((r) => mapPlant(r)), entries: entries.map(mapEntry) };
     }
     if (m === 'POST' && p === '/api/import') {
-      // Añade una casa nueva con el contenido de la copia; nunca borra lo que ya hay.
+      // Añade el contenido de la copia a la casa indicada (o a una casa nueva); nunca borra lo que ya hay.
       const b = await body(req, MAX_IMPORT);
       if (!Array.isArray(b.plants) || !Array.isArray(b.entries)) throw bad('Copia no válida.');
       const newPhotos = [], conn = await pool.getConnection(), ids = new Map();
       let houseId;
       try {
         await conn.beginTransaction();
-        houseId = (await conn.query('INSERT INTO houses (name,created_at) VALUES (?,?)', [str(b.houseName, 60) || 'Casa importada', Date.now()]))[0].insertId;
+        if (b.houseId) {
+          const [[h]] = await conn.query('SELECT id FROM houses WHERE id=?', [+b.houseId]);
+          if (!h) throw new HttpError(404, 'No existe esa casa.');
+          houseId = h.id;
+        } else houseId = (await conn.query('INSERT INTO houses (name,created_at) VALUES (?,?)', [str(b.houseName, 60) || 'Casa importada', Date.now()]))[0].insertId;
         for (const pl of b.plants) {
           const r = (await conn.query('INSERT INTO plants (house_id,name,species,interval_days,created_at) VALUES (?,?,?,?,?)', [houseId, str(pl.name, 80) || 'Planta', str(pl.species, 120), clampDays(pl.intervalDays), +pl.createdAt || Date.now()]))[0];
           ids.set(+pl.id, r.insertId);
@@ -226,6 +239,6 @@ if (process.argv[1] === new URL(import.meta.url).pathname) {
   const photosDir = process.env.PHOTOS_DIR || '/data/fotos';
   await fs.mkdir(photosDir, { recursive: true });
   const pool = connect();
-  for (let i = 0; ; i++) { try { await migrate(pool); break; } catch (e) { if (i >= 10) throw e; console.error('Esperando a la base de datos…', e.code); await new Promise((r) => setTimeout(r, 3000)); } }
+  for (let i = 0; ; i++) { try { await migrate(pool); await seedHouses(pool, (process.env.SEED_HOUSES ?? 'Mallorca,Coruña').split(',').map((n) => n.trim()).filter(Boolean)); break; } catch (e) { if (i >= 10) throw e; console.error('Esperando a la base de datos…', e.code); await new Promise((r) => setTimeout(r, 3000)); } }
   http.createServer(createApp({ pool, photosDir })).listen(+(process.env.PORT || 4330), '0.0.0.0', () => console.log('API de plantas lista'));
 }

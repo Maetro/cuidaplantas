@@ -23,8 +23,8 @@ export async function exportZip(houseId) {
   return makeZip(files);
 }
 
-/** Crea una casa nueva con el contenido de la copia. No borra nada. */
-export async function importZip(buf, houseName) {
+/** Añade el contenido de la copia a la casa indicada. No borra nada. */
+export async function importZip(buf, houseId) {
   const z = await readZip(buf), raw = z.get('data.json');
   if (!raw) throw new Error('Falta data.json: no parece una copia de Cuida Plantas.');
   const d = JSON.parse(new TextDecoder().decode(raw));
@@ -33,5 +33,5 @@ export async function importZip(buf, houseName) {
     const bytes = e.photo && z.get(e.photo);
     return { plantId: e.plantId, type: REV[e.type] || 'note', date: e.date, image: bytes ? bytesToData(bytes) : null, question: e.question, answer: e.answer };
   });
-  return A.importHouse({ houseName, plants: d.plants, entries });
+  return A.importHouse({ houseId, plants: d.plants, entries });
 }

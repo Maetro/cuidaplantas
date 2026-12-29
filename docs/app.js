@@ -41,65 +41,53 @@ function pickPhoto() {
 // ---------- Acceso y casa ----------
 let houses = [], house = null;
 
+/** El código de acceso solo se pide si el servidor lo exige (401); si no, se entra directamente. */
+async function askCode() {
+  const q = await ask({
+    title: 'Código de acceso', dismissable: false,
+    body: '<p>Esta app pide un código de acceso. Escríbelo una vez en este móvil.</p>',
+    fields: '<label>Código<input type="password" name="code" required autocomplete="off"></label>',
+    buttons: [{ label: 'Entrar', value: true, cls: 'primary' }],
+  });
+  A.cfg.code(q.form.code?.trim());
+}
+
 async function setup() {
-  // Código de acceso y nombre: se piden una vez por móvil.
-  while (!A.cfg.code() || !A.cfg.person()) {
-    const q = await ask({
-      title: 'Bienvenida a Cuida Plantas', dismissable: false,
-      body: '<p>Pon el código de acceso que te han dado y tu nombre, para apuntar quién riega.</p>',
-      fields: `<label>Código de acceso<input type="password" name="code" value="${esc(A.cfg.code())}" required autocomplete="off"></label>
-               <label>Tu nombre<input type="text" name="person" value="${esc(A.cfg.person())}" required></label>`,
-      buttons: [{ label: 'Entrar', value: true, cls: 'primary' }],
-    });
-    A.cfg.code(q.form.code?.trim()); A.cfg.person(q.form.person?.trim());
-  }
   await loadHouses();
+  house = houses.find((h) => h.id === A.cfg.houseId());
+  if (!house) { house = await pickHouse(true); }
+  A.cfg.houseId(house.id);
 }
 
 async function loadHouses() {
   for (;;) {
     try { houses = await A.houses(); break; }
     catch (e) {
-      if (e.status === 401) { A.cfg.code(''); await info('Código incorrecto', 'Revisa el código de acceso y vuelve a probar.'); return setup(); }
+      if (e.status === 401) { if (A.cfg.code()) await info('Código incorrecto', 'Revisa el código de acceso y vuelve a probar.'); A.cfg.code(''); await askCode(); continue; }
       await info('Sin conexión', e.message + ' Se volverá a intentar.');
     }
   }
-  if (!houses.length) {
-    for (;;) {
-      const q = await ask({ title: 'Crea tu casa', dismissable: false, body: '<p>Las plantas se agrupan por casa. Podrás crear más casas después.</p>', fields: '<label>Nombre de la casa<input type="text" name="name" value="Mi casa" required></label>', buttons: [{ label: 'Crear', value: true, cls: 'primary' }] });
-      try { houses = [await A.addHouse(q.form.name.trim())]; break; } catch (e) { await info('No se pudo crear', e.message); }
-    }
-  }
-  house = houses.find((h) => h.id === A.cfg.houseId()) || houses[0];
-  A.cfg.houseId(house.id);
+  if (!houses.length) { await info('Servidor sin casas', 'El servidor no tiene casas creadas. Avisa a quien lo administra.'); return loadHouses(); }
 }
 
-async function chooseHouse() {
-  const q = await ask({
-    title: 'Elegir casa',
-    body: houses.map((h) => `<button class="btn wide ${h.id === house.id ? 'primary' : ''}" value="h${h.id}" formmethod="dialog">${esc(h.name)}</button>`).join(''),
-    buttons: [{ label: 'Nueva casa', value: 'new' }, { label: 'Cerrar', value: false, cancel: true }],
+/** Elegir casa. En el primer uso (forced) no se puede cerrar sin elegir. Se recuerda la elección. */
+function pickHouse(forced = false) {
+  return new Promise((res) => {
+    dlg.innerHTML = `<form method="dialog"><h3>${forced ? '¿Qué casa quieres cuidar?' : 'Cambiar de casa'}</h3>
+      ${houses.map((h) => `<button class="btn wide ${house && h.id === house.id ? 'primary' : ''}" value="${h.id}" style="font-size:22px;padding:18px">🏠 ${esc(h.name)}</button>`).join('')}
+      ${forced ? '' : '<div class="row"><button class="btn" value="x" formnovalidate>Cerrar</button></div>'}</form>`;
+    dlg.oncancel = (e) => { if (forced) e.preventDefault(); };
+    dlg.onclose = () => {
+      const h = houses.find((x) => x.id === +dlg.returnValue);
+      if (!h) return res(house);
+      const changed = !house || h.id !== house.id;
+      house = h; A.cfg.houseId(h.id);
+      res(h);
+      if (changed && !forced) { if (location.hash && location.hash !== '#/') location.hash = '#/'; else route(); }
+    };
+    dlg.returnValue = '';
+    dlg.showModal();
   });
-  // los botones de casa devuelven su id por el valor del botón enviado
-  return q;
-}
-// Los botones de casa no están en `buttons`; los gestionamos por delegación.
-dlg.addEventListener('click', (e) => {
-  const b = e.target.closest('button[value^="h"]');
-  if (!b) return;
-  e.preventDefault();
-  const id = +b.value.slice(1);
-  dlg.close();
-  if (id !== house.id) { A.cfg.houseId(id); house = houses.find((h) => h.id === id); route(); }
-});
-async function pickHouse() {
-  const q = await chooseHouse();
-  if (q.value === 'new') {
-    const n = await ask({ title: 'Nueva casa', fields: '<label>Nombre<input type="text" name="name" required></label>', buttons: [{ label: 'Cancelar', value: false, cancel: true }, { label: 'Crear', value: true, cls: 'primary' }] });
-    if (n.value && n.form.name.trim()) {
-      try { const h = await A.addHouse(n.form.name.trim()); houses.push(h); house = h; A.cfg.houseId(h.id); route(); } catch (e) { info('No se pudo crear', e.message); }
-    }
-  }
 }
 
 // ---------- Utilidades ----------
@@ -107,6 +95,7 @@ const lastWatered = (p) => p.lastWatered?.date ?? p.createdAt;
 const clampDays = (v) => Math.min(60, Math.max(1, parseInt(v, 10) || 7));
 const when = (t) => { const d = Math.round((Date.now() - t) / 86400000); return d <= 0 ? 'hoy' : d === 1 ? 'ayer' : `hace ${d} días`; };
 const fail = (e) => (e.status === 401 ? (A.cfg.code(''), setup().then(route)) : info('Algo ha fallado', e.message));
+const who = (w) => (w?.person ? `Regó ${esc(w.person)}` : 'Regada');
 
 // ---------- Pantalla principal ----------
 async function home() {
@@ -122,7 +111,7 @@ async function home() {
        <div class="grid">${cards.map(({ p, d }) => `<button class="card plant" data-id="${p.id}">
          <div class="ph" ${p.lastPhoto ? `style="background-image:url(${photo(p.lastPhoto)})"` : ''}>${p.lastPhoto ? '' : '🪴'}</div>
          <div class="info"><b>${esc(p.name)}</b><span class="badge ${d <= 0 ? 'due' : d <= 1 ? 'soon' : ''}">💧 ${R.label(d)}</span>
-         ${p.lastWatered ? `<small class="note">Regó ${esc(p.lastWatered.person || 'alguien')} ${when(p.lastWatered.date)}</small>` : ''}</div></button>`).join('')}</div>`
+         ${p.lastWatered ? `<small class="note">${who(p.lastWatered)} ${when(p.lastWatered.date)}</small>` : ''}</div></button>`).join('')}</div>`
     : `<div class="empty"><div class="big">🪴</div><p>Aún no hay plantas en esta casa.<br>Hazle una foto a la primera con el botón verde.</p></div>`)
     + `<button class="fab" id="add">📷 Foto de planta</button>`;
   view.querySelectorAll('.plant').forEach((b) => (b.onclick = () => (location.hash = `#/p/${b.dataset.id}`)));
@@ -186,7 +175,7 @@ async function plantPage(id) {
   view.innerHTML = `<div class="hero" ${p.lastPhoto ? `style="background-image:url(${photo(p.lastPhoto)})"` : ''}>${p.lastPhoto ? '' : '🪴'}</div>
     ${p.species ? `<p class="note">${esc(p.species)}</p>` : ''}
     <div class="card status"><b>💧 Riego: ${R.label(d)}</b>
-      <small>${p.lastWatered ? `Última vez: ${when(p.lastWatered.date)}, ${esc(p.lastWatered.person || 'alguien')}.` : 'Aún sin regar desde que se añadió.'}</small>
+      <small>${p.lastWatered ? `Última vez: ${when(p.lastWatered.date)}${p.lastWatered.person ? ', ' + esc(p.lastWatered.person) : ''}.` : 'Aún sin regar desde que se añadió.'}</small>
       <small>Cada ${R.effectiveInterval(p.intervalDays, new Date())} días en ${season} (base ${p.intervalDays}).</small></div>
     <div class="actions"><button class="btn primary" id="water">💧 Regada</button><button class="btn" id="photo">📷 Foto</button><button class="btn" id="ask">❓ Preguntar</button></div>
     <button class="btn wide" id="edit">✏️ Editar planta</button>
@@ -251,36 +240,24 @@ async function settings() {
   const perm = 'Notification' in window ? Notification.permission : 'unsupported';
   view.innerHTML = `<h2>Casa</h2><div class="card entry">
     <p><b>🏠 ${esc(house.name)}</b></p>
-    <button class="btn wide" id="rename">✏️ Cambiar nombre</button>
-    <button class="btn wide" id="switch">🔁 Cambiar de casa o crear otra</button>
-    <button class="btn wide danger" id="delHouse">🗑️ Borrar esta casa</button></div>
+    <button class="btn wide" id="switch">🔁 Cambiar de casa</button></div>
     <h2>Tú</h2><div class="card entry">
-    <p class="note">Tu nombre sale en los riegos y anotaciones que haces.</p>
-    <input type="text" id="person" value="${esc(A.cfg.person())}">
+    <p class="note">Si pones tu nombre, sale en los riegos y anotaciones que haces. Es opcional.</p>
+    <input type="text" id="person" value="${esc(A.cfg.person())}" placeholder="Tu nombre (opcional)">
     <button class="btn primary wide" id="savePerson">Guardar nombre</button></div>
     <h2>Aviso de riego</h2><div class="card entry">
     <p class="note">Al abrir la app te avisa de las plantas que toca regar, y el icono muestra cuántas son. Avisos con la app cerrada no son posibles sin notificaciones push.</p>
     <button class="btn wide" id="notif">${localStorage.getItem('notif') === '1' ? '🔔 Aviso activado (desactivar)' : '🔕 Activar aviso al abrir'}</button></div>
     <h2>Copia de seguridad</h2><div class="card entry">
-    <p class="note">Los datos están en el servidor y los ven todos los de la casa. Aun así, puedes guardar una copia de esta casa. Restaurar crea una casa nueva con su contenido y no borra nada. Sirve también para pasar datos de las apps de Android o iOS.</p>
+    <p class="note">Los datos están en el servidor y los ve todo el que use esta casa. Aun así, puedes guardar una copia de esta casa. Restaurar añade las plantas de la copia a esta casa y no borra nada. Sirve también para pasar datos de las apps de Android o iOS.</p>
     <button class="btn wide" id="export">⬇️ Guardar copia de esta casa</button>
-    <button class="btn wide" id="import">⬆️ Restaurar copia como casa nueva</button></div>
+    <button class="btn wide" id="import">⬆️ Añadir plantas desde una copia</button></div>
     <h2>Avanzado</h2><div class="card entry">
     <label>Dirección del servidor<input type="text" id="apiUrl" value="${esc(A.base())}"></label>
     <button class="btn wide" id="saveUrl">Guardar dirección</button>
-    <button class="btn wide danger" id="logout">Salir y borrar el código de este móvil</button></div>`;
-  $('rename').onclick = async () => {
-    const q = await ask({ title: 'Nombre de la casa', fields: `<label>Nombre<input type="text" name="name" value="${esc(house.name)}" required></label>`, buttons: [{ label: 'Cancelar', value: false, cancel: true }, { label: 'Guardar', value: true, cls: 'primary' }] });
-    if (!q.value) return;
-    try { await A.renameHouse(house.id, q.form.name.trim()); house.name = q.form.name.trim(); settings(); } catch (e) { fail(e); }
-  };
-  $('switch').onclick = pickHouse;
-  $('delHouse').onclick = async () => {
-    if (houses.length < 2) return info('No se puede', 'Tiene que quedar al menos una casa.');
-    if (!(await confirmBox(`¿Borrar la casa «${house.name}»?`, 'Se borran todas sus plantas, fotos e historial, para todos. No se puede deshacer.'))) return;
-    try { await A.deleteHouse(house.id); houses = houses.filter((h) => h.id !== house.id); house = houses[0]; A.cfg.houseId(house.id); location.hash = '#/'; } catch (e) { fail(e); }
-  };
-  $('savePerson').onclick = () => { if ($('person').value.trim()) { A.cfg.person($('person').value.trim()); toast('Nombre guardado'); } };
+    ${A.cfg.code() ? '<button class="btn wide danger" id="logout">Borrar el código de acceso de este móvil</button>' : ''}</div>`;
+  $('switch').onclick = () => pickHouse(false);
+  $('savePerson').onclick = () => { A.cfg.person($('person').value.trim()); toast('Nombre guardado'); };
   $('notif').onclick = async () => {
     if (localStorage.getItem('notif') === '1') localStorage.removeItem('notif');
     else if (perm === 'unsupported') return info('No disponible', 'Este navegador no permite avisos. En iPhone, añade primero la app a la pantalla de inicio.');
@@ -301,19 +278,17 @@ async function settings() {
     const f = $('importFile'); f.value = '';
     f.onchange = async () => {
       const file = f.files[0]; if (!file) return;
-      const n = await ask({ title: 'Restaurar copia', body: '<p>Se creará una casa nueva con las plantas de la copia. No se borra nada.</p>', fields: '<label>Nombre de la casa nueva<input type="text" name="name" value="Casa importada" required></label>', buttons: [{ label: 'Cancelar', value: false, cancel: true }, { label: 'Restaurar', value: true, cls: 'primary' }] });
-      if (!n.value) return;
+      if (!(await confirmBox('Añadir plantas de la copia', `Se añadirán a la casa «${house.name}». No se borra nada.`, 'Añadir'))) return;
       busy(true, 'Restaurando…');
       try {
-        const r = await importZip(await file.arrayBuffer(), n.form.name.trim());
-        busy(false); await loadHouses(); house = houses.find((h) => h.id === r.houseId) || house; A.cfg.houseId(house.id);
-        await info('Copia restaurada', `${r.plants} plantas en la casa «${house.name}».`); location.hash = '#/';
+        const r = await importZip(await file.arrayBuffer(), house.id);
+        busy(false); await info('Copia añadida', `${r.plants} plantas en la casa «${house.name}».`); location.hash = '#/';
       } catch (e) { busy(false); info('No se pudo restaurar', e.message); }
     };
     f.click();
   };
   $('saveUrl').onclick = () => { A.cfg.apiUrl($('apiUrl').value.trim()); toast('Dirección guardada'); };
-  $('logout').onclick = async () => { if (await confirmBox('¿Salir?', 'Tendrás que escribir otra vez el código de acceso.', 'Salir')) { A.cfg.code(''); location.reload(); } };
+  if ($('logout')) $('logout').onclick = async () => { if (await confirmBox('¿Borrar el código?', 'Tendrás que escribirlo otra vez si el servidor lo pide.', 'Borrar')) { A.cfg.code(''); location.reload(); } };
 }
 
 function setBar(title, back) { $('title').textContent = title; $('back').hidden = !back; }
