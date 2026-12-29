@@ -57,6 +57,16 @@ async function setup() {
   house = houses.find((h) => h.id === A.cfg.houseId());
   if (!house) { house = await pickHouse(true); }
   A.cfg.houseId(house.id);
+  // El nombre se pide una sola vez por móvil (también a quien ya eligió casa antes y no lo puso).
+  while (!A.cfg.person()) {
+    const q = await ask({
+      title: '¿Cómo te llamas?', dismissable: false,
+      body: '<p>Así se apunta quién riega cada planta. Lo recordaré en este móvil y lo puedes cambiar en Ajustes.</p>',
+      fields: '<label>Tu nombre<input type="text" name="person" required autocomplete="given-name"></label>',
+      buttons: [{ label: 'Seguir', value: true, cls: 'primary' }],
+    });
+    A.cfg.person(q.form.person?.trim());
+  }
 }
 
 async function loadHouses() {
@@ -242,8 +252,8 @@ async function settings() {
     <p><b>🏠 ${esc(house.name)}</b></p>
     <button class="btn wide" id="switch">🔁 Cambiar de casa</button></div>
     <h2>Tú</h2><div class="card entry">
-    <p class="note">Si pones tu nombre, sale en los riegos y anotaciones que haces. Es opcional.</p>
-    <input type="text" id="person" value="${esc(A.cfg.person())}" placeholder="Tu nombre (opcional)">
+    <p class="note">Tu nombre sale en los riegos y anotaciones que haces, para que los demás sepan quién fue.</p>
+    <input type="text" id="person" value="${esc(A.cfg.person())}" placeholder="Tu nombre">
     <button class="btn primary wide" id="savePerson">Guardar nombre</button></div>
     <h2>Aviso de riego</h2><div class="card entry">
     <p class="note">Al abrir la app te avisa de las plantas que toca regar, y el icono muestra cuántas son. Avisos con la app cerrada no son posibles sin notificaciones push.</p>
@@ -257,7 +267,7 @@ async function settings() {
     <button class="btn wide" id="saveUrl">Guardar dirección</button>
     ${A.cfg.code() ? '<button class="btn wide danger" id="logout">Borrar el código de acceso de este móvil</button>' : ''}</div>`;
   $('switch').onclick = () => pickHouse(false);
-  $('savePerson').onclick = () => { A.cfg.person($('person').value.trim()); toast('Nombre guardado'); };
+  $('savePerson').onclick = () => { if (!$('person').value.trim()) return toast('Escribe tu nombre'); A.cfg.person($('person').value.trim()); toast('Nombre guardado'); };
   $('notif').onclick = async () => {
     if (localStorage.getItem('notif') === '1') localStorage.removeItem('notif');
     else if (perm === 'unsupported') return info('No disponible', 'Este navegador no permite avisos. En iPhone, añade primero la app a la pantalla de inicio.');
