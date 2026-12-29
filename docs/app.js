@@ -160,11 +160,12 @@ async function addFromPhoto(plants) {
       body: `<p>${a ? esc(a.answer) : ''}</p><p><b>¿Es una planta nueva?</b> Claude ha rellenado la ficha; corrígela si hace falta.</p>`,
       fields: `<label>Nombre<input type="text" name="name" value="${esc(a?.suggestedName || '')}" required></label>
                <label>Especie (opcional)<input type="text" name="species" value="${esc(a?.species || '')}"></label>
-               <label>Regar cada (días, en primavera u otoño)<input type="number" name="days" min="1" max="60" value="${a?.intervalDays || 7}"></label>`,
+               <label>Regar cada (días, en primavera u otoño)<input type="number" name="days" min="1" max="60" value="${a?.intervalDays || 7}"></label>
+               <label>Agua por riego (ml; un vaso son unos 200)<input type="number" name="water" min="10" max="5000" step="10" value="${a?.waterMl || ''}" placeholder="Claude lo calculará"></label>`,
       buttons: [{ label: 'No', value: false, cancel: true }, { label: 'Sí, añadir', value: true, cls: 'primary' }],
     });
     if (!q.value || !q.form.name?.trim()) return;
-    const p = await A.addPlant({ houseId: house.id, name: q.form.name.trim(), species: q.form.species.trim(), intervalDays: clampDays(q.form.days) });
+    const p = await A.addPlant({ houseId: house.id, name: q.form.name.trim(), species: q.form.species.trim(), intervalDays: clampDays(q.form.days), waterMl: parseInt(q.form.water, 10) || null });
     await A.addEntry(p.id, { type: 'photo', image: img, answer: a?.answer || null });
     location.hash = `#/p/${p.id}`;
   } catch (e) { fail(e); }
@@ -186,7 +187,8 @@ async function plantPage(id) {
     ${p.species ? `<p class="note">${esc(p.species)}</p>` : ''}
     <div class="card status"><b>💧 Riego: ${R.label(d)}</b>
       <small>${p.lastWatered ? `Última vez: ${when(p.lastWatered.date)}${p.lastWatered.person ? ', ' + esc(p.lastWatered.person) : ''}.` : 'Aún sin regar desde que se añadió.'}</small>
-      <small>Cada ${R.effectiveInterval(p.intervalDays, new Date())} días en ${season} (base ${p.intervalDays}).</small></div>
+      <small>Cada ${R.effectiveInterval(p.intervalDays, new Date())} días en ${season} (base ${p.intervalDays}).</small>
+      ${p.waterMl ? `<small>💦 Echa unos ${R.waterText(p.waterMl)} cada vez.</small>` : '<small>💦 <button class="btn" id="calcWater" style="padding:6px 12px;font-size:15px">Calcular cuánta agua con Claude</button></small>'}</div>
     <div class="actions"><button class="btn primary" id="water">💧 Regada</button><button class="btn" id="photo">📷 Foto</button><button class="btn" id="ask">❓ Preguntar</button></div>
     <button class="btn wide" id="edit">✏️ Editar planta</button>
     <h2>Historial</h2>${es.map(entryHtml).join('') || '<p class="note">Todavía no hay nada.</p>'}`;
@@ -195,6 +197,8 @@ async function plantPage(id) {
       !(await confirmBox('Ya la regaron hace poco', `${p.lastWatered.person || 'Alguien'} la regó hace menos de una hora. ¿Apuntar otro riego?`, 'Sí, apuntar'))) return;
     try { await A.addEntry(id, { type: 'care' }); toast('Riego apuntado 💧'); plantPage(id); } catch (e) { fail(e); }
   };
+  if ($('calcWater')) $('calcWater').onclick = () => estimateWater(p, true);
+  if (!p.waterMl) estimateWater(p, false);
   $('photo').onclick = () => consult(p, true);
   $('ask').onclick = () => consult(p, false);
   $('edit').onclick = () => editPlant(p);
@@ -206,6 +210,21 @@ function entryHtml(e) {
   const head = e.type === 'care' ? '💧 Riego' : e.type === 'question' ? '❓ Pregunta' : e.type === 'photo' ? '📷 Foto' : '📝 Nota';
   return `<div class="card entry"><div class="d">${head} · ${fmt(e.date)}${e.person ? ' · ' + esc(e.person) : ''} <button class="icon" style="width:28px;height:28px;font-size:16px;float:right" data-del="${e.id}" aria-label="Borrar">✕</button></div>
     ${e.question ? `<div class="q">${esc(e.question)}</div>` : ''}${e.answer ? `<div class="a">${esc(e.answer)}</div>` : ''}${e.photo ? `<img src="${photo(e.photo)}" alt="Foto de la planta" loading="lazy">` : ''}</div>`;
+}
+
+/** Pide a Claude la cantidad de agua por riego y la guarda en la planta. En automático se intenta una vez por sesión. */
+async function estimateWater(p, manual) {
+  const k = 'water' + p.id;
+  if (!manual && (!p.lastPhoto || sessionStorage.getItem(k))) return;
+  sessionStorage.setItem(k, '1');
+  if (manual) busy(true, 'Claude está calculando…');
+  try {
+    const a = await A.analyze({ plantId: p.id, question: 'Dime cuánta agua necesita esta planta en cada riego, según su especie y el tamaño de la planta y la maceta.' });
+    if (!a.waterMl) throw new Error('Claude no ha podido calcularlo con esta foto.');
+    await A.updatePlant(p.id, { name: p.name, species: p.species || a.species || '', intervalDays: p.intervalDays, waterMl: a.waterMl });
+    if (manual) busy(false);
+    if (location.hash === `#/p/${p.id}`) plantPage(p.id);
+  } catch (e) { if (manual) { busy(false); info('No se pudo calcular', e.message); } }
 }
 
 async function consult(p, withPhoto) {
@@ -221,6 +240,7 @@ async function consult(p, withPhoto) {
   try {
     const a = await A.analyze({ plantId: p.id, image: img, question: q.form.q || '' });
     await A.addEntry(p.id, { type: img ? 'photo' : 'question', image: img, question: q.form.q?.trim() || null, answer: a.answer });
+    if (!p.waterMl && a.waterMl) await A.updatePlant(p.id, { name: p.name, species: p.species, intervalDays: p.intervalDays, waterMl: a.waterMl });
   } catch (e) { busy(false); return fail(e); }
   busy(false);
   plantPage(p.id);
@@ -231,14 +251,15 @@ async function editPlant(p) {
     title: 'Editar planta',
     fields: `<label>Nombre<input type="text" name="name" value="${esc(p.name)}" required></label>
       <label>Especie<input type="text" name="species" value="${esc(p.species)}"></label>
-      <label>Regar cada (días, en primavera u otoño)<input type="number" name="days" min="1" max="60" value="${p.intervalDays}"></label>`,
+      <label>Regar cada (días, en primavera u otoño)<input type="number" name="days" min="1" max="60" value="${p.intervalDays}"></label>
+      <label>Agua por riego (ml; un vaso son unos 200)<input type="number" name="water" min="10" max="5000" step="10" value="${p.waterMl || ''}"></label>`,
     buttons: [{ label: 'Borrar planta', value: 'del', cls: 'danger', cancel: true }, { label: 'Cancelar', value: false, cancel: true }, { label: 'Guardar', value: true, cls: 'primary' }],
   });
   try {
     if (q.value === 'del') {
       if (await confirmBox(`¿Borrar «${p.name}» y todo su historial?`, 'No se puede deshacer y desaparece para todos los de la casa.')) { await A.deletePlant(p.id); location.hash = '#/'; }
     } else if (q.value && q.form.name?.trim()) {
-      await A.updatePlant(p.id, { name: q.form.name.trim(), species: q.form.species.trim(), intervalDays: clampDays(q.form.days) });
+      await A.updatePlant(p.id, { name: q.form.name.trim(), species: q.form.species.trim(), intervalDays: clampDays(q.form.days), waterMl: parseInt(q.form.water, 10) || null });
       plantPage(p.id);
     }
   } catch (e) { fail(e); }

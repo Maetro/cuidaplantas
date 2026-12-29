@@ -25,6 +25,7 @@ export async function migrate(pool) {
     KEY idx_house (house_id),
     CONSTRAINT fk_plant_house FOREIGN KEY (house_id) REFERENCES houses(id) ON DELETE CASCADE
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
+  await pool.query('ALTER TABLE plants ADD COLUMN IF NOT EXISTS water_ml SMALLINT NULL');
   await pool.query(`CREATE TABLE IF NOT EXISTS entries (
     id INT AUTO_INCREMENT PRIMARY KEY,
     plant_id INT NOT NULL,

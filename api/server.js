@@ -13,10 +13,11 @@ const safeDecode = (s) => { try { return decodeURIComponent(s || ''); } catch { 
 class HttpError extends Error { constructor(status, message) { super(message); this.status = status; } }
 const bad = (m) => new HttpError(400, m);
 
+const clampMl = (v) => { const n = parseInt(v, 10); return Number.isFinite(n) && n > 0 ? Math.min(5000, Math.max(10, n)) : null; };
 const clampDays = (v) => Math.min(60, Math.max(1, parseInt(v, 10) || 7));
 const str = (v, max) => String(v ?? '').trim().slice(0, max);
 const mapPlant = (r) => ({
-  id: r.id, houseId: r.house_id, name: r.name, species: r.species, intervalDays: r.interval_days, createdAt: r.created_at,
+  id: r.id, houseId: r.house_id, name: r.name, species: r.species, intervalDays: r.interval_days, waterMl: r.water_ml ?? null, createdAt: r.created_at,
   lastPhoto: r.last_photo || null, lastWatered: r.last_water_date ? { date: r.last_water_date, person: r.last_water_by || null } : null,
 });
 const mapEntry = (r) => ({ id: r.id, plantId: r.plant_id, type: r.type, date: r.date, photo: r.photo, question: r.question, answer: r.answer, person: r.person });
@@ -109,7 +110,7 @@ export function createApp({ pool, photosDir, env = process.env, analyze = claude
       const name = str(b.name, 80); if (!name) throw bad('Falta el nombre.');
       const [[h]] = await pool.query('SELECT id FROM houses WHERE id=?', [+b.houseId]);
       if (!h) throw new HttpError(404, 'No existe esa casa.');
-      const [r] = await pool.query('INSERT INTO plants (house_id,name,species,interval_days,created_at) VALUES (?,?,?,?,?)', [h.id, name, str(b.species, 120), clampDays(b.intervalDays), Date.now()]);
+      const [r] = await pool.query('INSERT INTO plants (house_id,name,species,interval_days,water_ml,created_at) VALUES (?,?,?,?,?,?)', [h.id, name, str(b.species, 120), clampDays(b.intervalDays), clampMl(b.waterMl), Date.now()]);
       return mapPlant((await plantRows('WHERE p.id=?', [r.insertId]))[0]);
     }
     if ((g = /^\/api\/plants\/(\d+)$/.exec(p))) {
@@ -117,7 +118,7 @@ export function createApp({ pool, photosDir, env = process.env, analyze = claude
       if (m === 'PATCH') {
         const b = await body(req);
         const name = str(b.name, 80); if (!name) throw bad('Falta el nombre.');
-        const [r] = await pool.query('UPDATE plants SET name=?, species=?, interval_days=? WHERE id=?', [name, str(b.species, 120), clampDays(b.intervalDays), id]);
+        const [r] = await pool.query(`UPDATE plants SET name=?, species=?, interval_days=?${'waterMl' in b ? ', water_ml=?' : ''} WHERE id=?`, ['waterMl' in b ? [name, str(b.species, 120), clampDays(b.intervalDays), clampMl(b.waterMl), id] : [name, str(b.species, 120), clampDays(b.intervalDays), id]].flat());
         if (!r.affectedRows) throw new HttpError(404, 'No existe esa planta.');
         return mapPlant((await plantRows('WHERE p.id=?', [id]))[0]);
       }
@@ -186,7 +187,7 @@ export function createApp({ pool, photosDir, env = process.env, analyze = claude
           houseId = h.id;
         } else houseId = (await conn.query('INSERT INTO houses (name,created_at) VALUES (?,?)', [str(b.houseName, 60) || 'Casa importada', Date.now()]))[0].insertId;
         for (const pl of b.plants) {
-          const r = (await conn.query('INSERT INTO plants (house_id,name,species,interval_days,created_at) VALUES (?,?,?,?,?)', [houseId, str(pl.name, 80) || 'Planta', str(pl.species, 120), clampDays(pl.intervalDays), +pl.createdAt || Date.now()]))[0];
+          const r = (await conn.query('INSERT INTO plants (house_id,name,species,interval_days,water_ml,created_at) VALUES (?,?,?,?,?,?)', [houseId, str(pl.name, 80) || 'Planta', str(pl.species, 120), clampDays(pl.intervalDays), clampMl(pl.waterMl), +pl.createdAt || Date.now()]))[0];
           ids.set(+pl.id, r.insertId);
         }
         for (const e of b.entries) {

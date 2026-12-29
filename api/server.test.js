@@ -16,6 +16,8 @@ test('parse tolera texto alrededor del JSON y respuestas sin JSON', () => {
   assert.equal(parse('hola {"plant_id": 3, "is_plant": true, "watering_interval_days": 9, "answer": "ok"} fin').plantId, 3);
   assert.equal(parse('sin json').answer, 'sin json');
   assert.equal(parse('{"watering_interval_days": 500}').intervalDays, null);
+  assert.equal(parse('{"water_ml": 243}').waterMl, 240);
+  assert.equal(parse('{"water_ml": 99999}').waterMl, null);
 });
 
 test('API completa', { skip: !process.env.TEST_DB_PORT }, async (t) => {
@@ -44,6 +46,12 @@ test('API completa', { skip: !process.env.TEST_DB_PORT }, async (t) => {
   await call('POST', '/api/plants', { houseId: otra.id, name: 'Cactus', intervalDays: 20 });
   assert.equal((await call('GET', `/api/plants?house=${casa.id}`)).body.length, 1, 'cada casa ve sus plantas');
 
+  assert.equal(pl.waterMl, null);
+  const conAgua = (await call('PATCH', `/api/plants/${pl.id}`, { name: 'Monstera', species: 'M. deliciosa', intervalDays: 8, waterMl: 250 })).body;
+  assert.equal(conAgua.waterMl, 250);
+  assert.equal((await call('PATCH', `/api/plants/${pl.id}`, { name: 'Monstera', intervalDays: 8 })).body.waterMl, 250, 'sin waterMl se conserva');
+  assert.equal((await call('PATCH', `/api/plants/${pl.id}`, { name: 'Monstera', intervalDays: 8, waterMl: null })).body.waterMl, null, 'null la borra');
+  await call('PATCH', `/api/plants/${pl.id}`, { name: 'Monstera', species: 'M. deliciosa', intervalDays: 8, waterMl: 250 });
   await call('POST', `/api/plants/${pl.id}/entries`, { type: 'photo', image: JPEG, answer: 'Se ve sana.' });
   const riego = (await call('POST', `/api/plants/${pl.id}/entries`, { type: 'care' })).body;
   assert.equal(riego.person, 'Ana');
