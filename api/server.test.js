@@ -5,7 +5,7 @@ import http from 'node:http';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { connect, migrate } from './db.js';
+import { connect, migrate, seedHouses } from './db.js';
 import { createApp } from './server.js';
 import { parse } from './claude.js';
 
@@ -71,4 +71,31 @@ test('API completa', { skip: !process.env.TEST_DB_PORT }, async (t) => {
   assert.equal((await call('DELETE', `/api/houses/${casa.id}`)).status, 200);
   assert.equal((await fs.readdir(dir)).length, 1, 'borrar una casa borra sus fotos');
   assert.equal((await call('GET', `/api/plants?house=${otra.id}`)).body.length, 1);
+});
+
+test('modo abierto: sin código, casas sembradas, tope diario e importar en una casa', { skip: !process.env.TEST_DB_PORT }, async (t) => {
+  const pool = connect({ DB_HOST: '127.0.0.1', DB_PORT: process.env.TEST_DB_PORT, DB_USER: process.env.TEST_DB_USER, DB_PASS: process.env.TEST_DB_PASS, DB_NAME: 'cuidaplantas' });
+  await pool.query('DROP TABLE IF EXISTS entries'); await pool.query('DROP TABLE IF EXISTS plants'); await pool.query('DROP TABLE IF EXISTS houses'); await pool.query('DROP TABLE IF EXISTS usage_daily');
+  await migrate(pool);
+  await seedHouses(pool, ['Mallorca', 'Coruña']); await seedHouses(pool, ['Mallorca', 'Coruña']); // idempotente
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'fotos-'));
+  const srv = http.createServer(createApp({ pool, photosDir: dir, env: { REQUIRE_CODE: 'false', ANTHROPIC_API_KEY: 'x', DAILY_ANALYZE_LIMIT: '2' }, analyze: async () => ({ answer: 'ok' }) }));
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${srv.address().port}`;
+  t.after(async () => { srv.close(); await pool.end(); await fs.rm(dir, { recursive: true }); });
+  const call = async (method, url, body) => { const r = await fetch(base + url, { method, headers: { 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }); return { status: r.status, body: await r.json() }; };
+
+  const hs = await call('GET', '/api/houses');
+  assert.deepEqual(hs.body.map((h) => h.name), ['Mallorca', 'Coruña']);
+  const an = { houseId: hs.body[0].id, question: 'x' };
+  assert.equal((await call('POST', '/api/analyze', an)).status, 200);
+  assert.equal((await call('POST', '/api/analyze', an)).status, 200);
+  const cap = await call('POST', '/api/analyze', an);
+  assert.equal(cap.status, 429);
+  assert.match(cap.body.error, /límite/);
+
+  const imp = await call('POST', '/api/import', { houseId: hs.body[1].id, plants: [{ id: 1, name: 'Helecho' }], entries: [] });
+  assert.equal(imp.body.houseId, hs.body[1].id);
+  assert.equal((await call('GET', `/api/plants?house=${hs.body[1].id}`)).body[0].name, 'Helecho');
+  assert.equal((await call('GET', '/api/houses')).body.length, 2, 'importar en una casa no crea otra');
 });
