@@ -164,27 +164,28 @@ export function createApp({ pool, photosDir, env = process.env, analyze = claude
       return { houses: houses.map((h) => ({ id: h.id, name: h.name, createdAt: h.created_at })), plants: plants.map((r) => mapPlant(r)), entries: entries.map(mapEntry) };
     }
     if (m === 'POST' && p === '/api/import') {
+      // Añade una casa nueva con el contenido de la copia; nunca borra lo que ya hay.
       const b = await body(req, MAX_IMPORT);
       if (!Array.isArray(b.plants) || !Array.isArray(b.entries)) throw bad('Copia no válida.');
-      // Las copias de las apps nativas no tienen casas: todo va a una casa nueva con el nombre indicado.
-      const houses = Array.isArray(b.houses) && b.houses.length ? b.houses : [{ id: 1, name: str(b.houseName, 60) || 'Mi casa', createdAt: Date.now() }];
-      const newPhotos = [], conn = await pool.getConnection();
+      const newPhotos = [], conn = await pool.getConnection(), ids = new Map();
+      let houseId;
       try {
-        const old = (await conn.query('SELECT photo FROM entries WHERE photo IS NOT NULL'))[0];
         await conn.beginTransaction();
-        await conn.query('DELETE FROM houses');
-        for (const h of houses) await conn.query('INSERT INTO houses (id,name,created_at) VALUES (?,?,?)', [+h.id, str(h.name, 60) || 'Mi casa', +h.createdAt || Date.now()]);
-        for (const pl of b.plants) await conn.query('INSERT INTO plants (id,house_id,name,species,interval_days,created_at) VALUES (?,?,?,?,?,?)', [+pl.id, +pl.houseId || +houses[0].id, str(pl.name, 80) || 'Planta', str(pl.species, 120), clampDays(pl.intervalDays), +pl.createdAt || Date.now()]);
+        houseId = (await conn.query('INSERT INTO houses (name,created_at) VALUES (?,?)', [str(b.houseName, 60) || 'Casa importada', Date.now()]))[0].insertId;
+        for (const pl of b.plants) {
+          const r = (await conn.query('INSERT INTO plants (house_id,name,species,interval_days,created_at) VALUES (?,?,?,?,?)', [houseId, str(pl.name, 80) || 'Planta', str(pl.species, 120), clampDays(pl.intervalDays), +pl.createdAt || Date.now()]))[0];
+          ids.set(+pl.id, r.insertId);
+        }
         for (const e of b.entries) {
+          if (!ids.has(+e.plantId)) continue;
           const photo = e.image ? await savePhoto(e.image) : null; if (photo) newPhotos.push(photo);
           await conn.query('INSERT INTO entries (plant_id,type,date,photo,question,answer,person) VALUES (?,?,?,?,?,?,?)',
-            [+e.plantId, TYPES.has(e.type) ? e.type : 'note', +e.date || Date.now(), photo, e.question ? str(e.question, 2000) : null, e.answer ? str(e.answer, 4000) : null, e.person ? str(e.person, 40) : null]);
+            [ids.get(+e.plantId), TYPES.has(e.type) ? e.type : 'note', +e.date || Date.now(), photo, e.question ? str(e.question, 2000) : null, e.answer ? str(e.answer, 4000) : null, e.person ? str(e.person, 40) : null]);
         }
         await conn.commit();
-        await Promise.all(old.map((r) => rmPhoto(r.photo)));
       } catch (e) { await conn.rollback(); await Promise.all(newPhotos.map(rmPhoto)); throw e; }
       finally { conn.release(); }
-      return { houses: houses.length, plants: b.plants.length, entries: b.entries.length };
+      return { houseId, plants: ids.size, entries: b.entries.length };
     }
     throw new HttpError(404, 'No encontrado.');
   }

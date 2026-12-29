@@ -62,11 +62,13 @@ test('API completa', { skip: !process.env.TEST_DB_PORT }, async (t) => {
 
   const dump = (await call('GET', '/api/dump')).body;
   assert.equal(dump.houses.length, 2);
-  const imp = await call('POST', '/api/import', { plants: [{ id: 7, name: 'Vieja', intervalDays: 5 }], entries: [{ plantId: 7, type: 'care', date: 1 }, { plantId: 7, type: 'photo', date: 2, image: JPEG }], houseName: 'Importada' });
-  assert.deepEqual(imp.body, { houses: 1, plants: 1, entries: 2 });
-  assert.equal((await call('GET', '/api/houses')).body.length, 1);
-  assert.equal((await fs.readdir(dir)).length, 1, 'las fotos antiguas se borran');
+  const imp = await call('POST', '/api/import', { plants: [{ id: 7, name: 'Vieja', intervalDays: 5 }], entries: [{ plantId: 7, type: 'care', date: 1 }, { plantId: 7, type: 'photo', date: 2, image: JPEG }, { plantId: 99, type: 'care', date: 3 }], houseName: 'Importada' });
+  assert.equal(imp.body.plants, 1);
+  assert.equal((await call('GET', '/api/houses')).body.length, 3, 'importar añade una casa y no borra nada');
+  assert.equal((await call('GET', `/api/plants?house=${imp.body.houseId}`)).body[0].name, 'Vieja');
+  assert.equal((await fs.readdir(dir)).length, 2);
 
-  assert.equal((await call('DELETE', '/api/houses/1')).status, 200);
-  assert.equal((await fs.readdir(dir)).length, 0);
+  assert.equal((await call('DELETE', `/api/houses/${casa.id}`)).status, 200);
+  assert.equal((await fs.readdir(dir)).length, 1, 'borrar una casa borra sus fotos');
+  assert.equal((await call('GET', `/api/plants?house=${otra.id}`)).body.length, 1);
 });
