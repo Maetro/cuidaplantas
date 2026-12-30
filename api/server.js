@@ -240,6 +240,6 @@ if (process.argv[1] === new URL(import.meta.url).pathname) {
   const photosDir = process.env.PHOTOS_DIR || '/data/fotos';
   await fs.mkdir(photosDir, { recursive: true });
   const pool = connect();
-  for (let i = 0; ; i++) { try { await migrate(pool); await seedHouses(pool, (process.env.SEED_HOUSES ?? 'Mallorca,Coruña').split(',').map((n) => n.trim()).filter(Boolean)); break; } catch (e) { if (i >= 10) throw e; console.error('Esperando a la base de datos…', e.code); await new Promise((r) => setTimeout(r, 3000)); } }
+  for (let i = 0; ; i++) { try { await migrate(pool); await seedHouses(pool, (process.env.SEED_HOUSES ?? 'Mallorca,Coruña,Madrid').split(',').map((n) => n.trim()).filter(Boolean)); break; } catch (e) { if (i >= 10) throw e; console.error('Esperando a la base de datos…', e.code); await new Promise((r) => setTimeout(r, 3000)); } }
   http.createServer(createApp({ pool, photosDir })).listen(+(process.env.PORT || 4330), '0.0.0.0', () => console.log('API de plantas lista'));
 }
