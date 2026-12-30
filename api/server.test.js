@@ -95,6 +95,14 @@ test('modo abierto: sin código, casas sembradas, tope diario e importar en una 
 
   const hs = await call('GET', '/api/houses');
   assert.deepEqual(hs.body.map((h) => h.name), ['Mallorca', 'Coruña']);
+  // Una base ya existente recibe casas nuevas sin tocar las que hay ni sus plantas.
+  const plantaCoruna = (await call('POST', '/api/plants', { houseId: hs.body[1].id, name: 'Antigua', intervalDays: 7 })).body;
+  await seedHouses(pool, ['Mallorca', 'Coruña', 'Madrid']);
+  const hs3 = (await call('GET', '/api/houses')).body;
+  assert.deepEqual(hs3.map((h) => h.name), ['Mallorca', 'Coruña', 'Madrid']);
+  assert.deepEqual(hs3.slice(0, 2).map((h) => h.id), hs.body.map((h) => h.id), 'las casas existentes conservan su id');
+  assert.equal((await call('GET', `/api/plants?house=${hs.body[1].id}`)).body[0].id, plantaCoruna.id);
+  await call('DELETE', `/api/plants/${plantaCoruna.id}`);
   const an = { houseId: hs.body[0].id, question: 'x' };
   assert.equal((await call('POST', '/api/analyze', an)).status, 200);
   assert.equal((await call('POST', '/api/analyze', an)).status, 200);
@@ -105,5 +113,5 @@ test('modo abierto: sin código, casas sembradas, tope diario e importar en una 
   const imp = await call('POST', '/api/import', { houseId: hs.body[1].id, plants: [{ id: 1, name: 'Helecho' }], entries: [] });
   assert.equal(imp.body.houseId, hs.body[1].id);
   assert.equal((await call('GET', `/api/plants?house=${hs.body[1].id}`)).body[0].name, 'Helecho');
-  assert.equal((await call('GET', '/api/houses')).body.length, 2, 'importar en una casa no crea otra');
+  assert.equal((await call('GET', '/api/houses')).body.length, 3, 'importar en una casa no crea otra');
 });
