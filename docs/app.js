@@ -126,7 +126,7 @@ async function home() {
     + `<button class="fab" id="add">📷 Foto de planta</button>`;
   view.querySelectorAll('.plant').forEach((b) => (b.onclick = () => (location.hash = `#/p/${b.dataset.id}`)));
   $('add').onclick = () => addFromPhoto(plants);
-  $('house').onclick = pickHouse;
+  $('house').onclick = () => pickHouse(false);
   maybeNotify(due);
 }
 
